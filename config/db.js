@@ -1,6 +1,30 @@
 const mysql = require('mysql2/promise');
+const fs = require('fs');
 const env = require('./env');
 const logger = require('./logger');
+
+const isLocalHost = ['localhost', '127.0.0.1', '::1'].includes(String(env.DB_HOST).toLowerCase());
+const useSsl =
+  env.DB_SSL !== undefined && env.DB_SSL !== ''
+    ? ['true', '1', 'yes', 'required', 'verify_identity', 'verify_ca'].includes(String(env.DB_SSL).toLowerCase())
+    : !isLocalHost;
+
+let sslConfig;
+if (useSsl) {
+  sslConfig = {
+    minVersion: 'TLSv1.2',
+    rejectUnauthorized:
+      env.DB_SSL_REJECT_UNAUTHORIZED !== undefined && env.DB_SSL_REJECT_UNAUTHORIZED !== ''
+        ? String(env.DB_SSL_REJECT_UNAUTHORIZED).toLowerCase() !== 'false'
+        : true
+  };
+
+  if (env.DB_SSL_CA) {
+    sslConfig.ca = env.DB_SSL_CA.includes('BEGIN CERTIFICATE')
+      ? env.DB_SSL_CA.replace(/\\n/g, '\n')
+      : fs.readFileSync(env.DB_SSL_CA, 'utf8');
+  }
+}
 
 const pool = mysql.createPool({
   host: env.DB_HOST,
@@ -8,6 +32,7 @@ const pool = mysql.createPool({
   user: env.DB_USER,
   password: env.DB_PASSWORD,
   database: env.DB_NAME,
+  ...(sslConfig ? { ssl: sslConfig } : {}),
   waitForConnections: true,
   connectionLimit: 25,
   queueLimit: 0,
@@ -19,7 +44,7 @@ const pool = mysql.createPool({
 async function testConnection() {
   try {
     const conn = await pool.getConnection();
-    logger.info(`[Database] MySQL Connection Pool initialized on ${env.DB_HOST}:${env.DB_PORT} [DB: ${env.DB_NAME}]`);
+    logger.info(`[Database] MySQL Connection Pool initialized on ${env.DB_HOST}:${env.DB_PORT} [DB: ${env.DB_NAME}] [SSL: ${useSsl ? 'TLSv1.2' : 'OFF'}]`);
     conn.release();
 
     // 1. Ensure receipt_url column exists on transactions table
